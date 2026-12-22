@@ -149,7 +149,8 @@ button, input, select { font: inherit; color: inherit; }
 .notice.error { margin-top: 20px; background: var(--clay-wash); color: var(--clay); }
 .pipe-links { display: flex; gap: 18px; margin: 18px 0 0; font-size: 14px; font-weight: 500; }
 .pipe-links a { color: var(--accent); }
-.head-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.head-actions .btn, .status { white-space: nowrap; }
+.head-actions { display: flex; flex: none; gap: 10px; }
 .btn-soft:disabled { opacity: .6; cursor: not-allowed; }
 .fw-status { margin-top: 14px; }
 .fw-status.bad { color: var(--clay); }
@@ -183,7 +184,7 @@ button, input, select { font: inherit; color: inherit; }
 .history .when { margin-left: auto; color: var(--muted); font-size: 13px; }
 
 /* table */
-.table-wrap { overflow-x: auto; margin: 0 -8px; padding: 0 8px; }
+.table-wrap { position: relative; overflow-x: auto; margin: 0 -8px; padding: 0 8px; }
 table { width: 100%; border-collapse: collapse; min-width: 640px; }
 th {
   text-align: left; font-size: 12px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
@@ -255,6 +256,7 @@ dialog h3 { font: 500 22px/1.2 var(--serif); margin: 0 0 20px; }
   .stepper { grid-template-columns: repeat(2, 1fr); }
   .deploy-bar { flex-direction: column; align-items: stretch; text-align: left; }
   .chip { display: none; }
+  .head-actions { flex-direction: column; }
   .row { flex-direction: column; gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -31,9 +31,11 @@ sudo k3s kubectl get pods -o wide
 def stop(host: Host) -> None:
     """Remove the K3s copy so that plain Docker can use port 80."""
     host.run("""set -e
-if command -v k3s >/dev/null && sudo systemctl is-active -q k3s; then
+if command -v k3s >/dev/null && systemctl is-enabled -q k3s; then
+  for i in $(seq 30); do sudo k3s kubectl get nodes >/dev/null 2>&1 && break; sleep 2; done
   sudo k3s kubectl delete deployment cirrus-app --ignore-not-found --wait=true
-  sudo k3s kubectl wait --for=delete pod -l app=cirrus-app --timeout=60s || true
-  sudo systemctl disable --now k3s   # frees CPU and memory
+  sudo systemctl disable k3s
 fi
+# Stopping the service leaves its containers running; this ends them as well.
+if command -v k3s-killall.sh >/dev/null; then sudo k3s-killall.sh >/dev/null 2>&1; fi
 """)
