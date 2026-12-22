@@ -76,7 +76,8 @@ and Jenkins started from an administrator terminal.
    - `AdminCidr`: your public IP followed by `/32`
 4. When the stack is complete, copy `JenkinsUserName` from its **Outputs** tab. In
    **IAM > Users**, open that user and create an access key.
-5. In Jenkins, open **Manage Jenkins > Credentials > System > Global** and add:
+5. In Jenkins, open **Manage Jenkins > Credentials > System > Global** and add
+   (not the credentials page under your own name, which jobs cannot read):
 
    | ID | Kind | Values |
    |---|---|---|
@@ -106,8 +107,8 @@ remove everything it created. Never put keys in this repository; it is public.
 |---|---|---|---|
 | 1 | Private, VirtualBox | Deploy, then **Open application** | Passed, with Docker and K3s |
 | 2 | Private, Hyper-V | Deploy on Windows Pro or higher | Not tested: this PC has Windows Home |
-| 3 | Public, EC2 | Deploy, then **Open application** | Passed with the pipeline commands |
-| 4 | Public, Lambda | Deploy, then open the Jenkins log | Passed with the pipeline commands |
+| 3 | Public, EC2 | Deploy, then **Open application** | Passed |
+| 4 | Public, Lambda | Deploy, then open the Jenkins log | Passed |
 | 5 | Change the firewall | Delete the port 80 rule, apply, reload the app | Passed on the VM and EC2 |
 | 6 | Jenkins pipeline | Open the log link during a deployment | Passed |
 | 7 | Success and failure messages | Deploy to VirtualBox, then Hyper-V on Windows Home | Passed |
