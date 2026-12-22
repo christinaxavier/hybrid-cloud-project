@@ -1,0 +1,21 @@
+# Private cloud: one Ubuntu VM with Docker.
+# Normally started through "python -m pipeline.cli vm-up virtualbox".
+Vagrant.configure("2") do |config|
+  config.vm.hostname = "cirrus-vm"
+  config.vm.boot_timeout = 900
+  # The pipeline uploads code over SSH, so no shared folder is needed.
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.provision "shell", path: "bootstrap.sh"
+
+  config.vm.provider "virtualbox" do |vb, override|
+    override.vm.box = "bento/ubuntu-24.04"
+    # Reachable only from this computer.
+    override.vm.network "private_network", ip: "192.168.56.10"
+    override.vm.disk :disk, size: "64GB", primary: true
+    vb.name = "cirrus-vm"
+    # One CPU by default: with two, the VM can freeze while booting on Windows
+    # PCs where Hyper-V, WSL 2 or Memory Integrity is on.
+    vb.cpus = Integer(ENV.fetch("CIRRUS_VM_CPUS", "1"))
+    vb.memory = 2048
+  end
+end
