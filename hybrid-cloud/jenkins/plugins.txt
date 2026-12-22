@@ -1,0 +1,6 @@
+workflow-aggregator
+git
+credentials-binding
+plain-credentials
+ssh-credentials
+matrix-auth

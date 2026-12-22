@@ -1,0 +1,65 @@
+// Deploys the sample application. Started by the Cirrus dashboard.
+// The stage names must match STAGES in cirrus/jenkins_client.py.
+
+// Runs one pipeline command, giving it only the secrets its provider needs.
+def cirrus(String command) {
+    def run = {
+        dir('hybrid-cloud') { bat ".venv\\Scripts\\python.exe -u -m pipeline.cli ${command}" }
+    }
+    def secrets = []
+    if (params.PROVIDER in ['ec2', 'lambda']) {
+        secrets << usernamePassword(credentialsId: 'cirrus-aws',
+            usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')
+    }
+    if (params.PROVIDER == 'ec2') {
+        secrets << sshUserPrivateKey(credentialsId: 'cirrus-ec2-ssh', keyFileVariable: 'EC2_SSH_KEY')
+    }
+    if (secrets) { withCredentials(secrets) { run() } } else { run() }
+}
+
+pipeline {
+    agent any
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+    parameters {
+        choice(name: 'PROVIDER', choices: ['virtualbox', 'hyperv', 'ec2', 'lambda'], description: 'Where to deploy')
+        choice(name: 'RUNTIME', choices: ['docker', 'k3s'], description: 'Private cloud only')
+        string(name: 'DEPLOY_ID', defaultValue: 'manual', description: 'Set by the dashboard')
+        text(name: 'RULES_JSON', defaultValue: '[]', description: 'Firewall rules, set by the dashboard')
+    }
+    stages {
+        stage('Selection received') {
+            steps {
+                echo "Provider: ${params.PROVIDER}"
+            }
+        }
+        stage('Build') {
+            steps {
+                dir('hybrid-cloud') {
+                    bat 'if not exist .venv python -m venv .venv'
+                    bat '.venv\\Scripts\\python.exe -m pip install -q --disable-pip-version-check -r requirements-dev.txt'
+                    // Stop early if the chosen provider cannot work on this computer.
+                    bat '.venv\\Scripts\\python.exe -u -m pipeline.cli select'
+                }
+            }
+        }
+        stage('Tests') {
+            steps {
+                dir('hybrid-cloud') { bat '.venv\\Scripts\\python.exe -m pytest -q' }
+            }
+        }
+        stage('Docker image') {
+            when { expression { params.PROVIDER != 'lambda' } }
+            steps { script { cirrus('image') } }
+        }
+        stage('Deploy') {
+            steps { script { cirrus('deploy') } }
+        }
+        stage('Status check') {
+            steps { script { cirrus('verify') } }
+        }
+    }
+}

@@ -23,7 +23,7 @@
         <div class="brand-sub">Hybrid cloud console</div>
       </div>
     </div>
-    <span class="chip">Prototype · simulated deployments</span>
+    <span class="chip" id="mode-chip" hidden></span>
   </header>
 
   <section class="intro">
@@ -65,6 +65,12 @@
       <div class="label">Provider</div>
       <div class="segmented" id="providers" role="radiogroup" aria-label="Provider"></div>
       <p class="muted small" id="provider-note"></p>
+      <p class="notice" id="provider-warning" hidden></p>
+    </div>
+
+    <div class="provider-block" id="runtime-block">
+      <div class="label">Runtime</div>
+      <div class="segmented" id="runtimes" role="radiogroup" aria-label="Runtime"></div>
     </div>
 
     <div class="deploy-bar">
@@ -83,6 +89,8 @@
       <span class="status" id="pipe-status" hidden></span>
     </div>
     <ol class="stepper" id="stepper"></ol>
+    <p class="notice error" id="pipe-message" role="alert" hidden></p>
+    <p class="pipe-links" id="pipe-links" hidden></p>
 
     <div class="history" id="history-wrap" hidden>
       <div class="label">Recent</div>
@@ -97,7 +105,10 @@
         <h2 id="fw-title">Firewall rules</h2>
         <p class="muted">Applied with UFW on the private server and Security Groups on AWS.</p>
       </div>
-      <button class="btn btn-soft" id="add-rule">Add rule</button>
+      <div class="head-actions">
+        <button class="btn btn-ghost" id="add-rule">Add rule</button>
+        <button class="btn btn-soft" id="apply-rules">Apply rules</button>
+      </div>
     </div>
 
     <div class="table-wrap">
@@ -108,6 +119,8 @@
         <tbody id="rules-body"></tbody>
       </table>
     </div>
+
+    <p class="muted small fw-status" id="fw-status" role="status"></p>
 
     <details class="cmds">
       <summary>Preview UFW commands</summary>

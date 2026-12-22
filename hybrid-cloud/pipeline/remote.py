@@ -68,7 +68,6 @@ sudo docker rm -f cirrus-app >/dev/null 2>&1 || true
 sudo docker run -d --name cirrus-app --restart unless-stopped --network host \\
   -e CIRRUS_PROVIDER={provider} -e CIRRUS_RUNTIME=docker -e CIRRUS_DEPLOY_ID={tag} \\
   {IMAGE}:{tag}
-sudo docker image prune -f >/dev/null
 """)
 
 

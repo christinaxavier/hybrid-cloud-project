@@ -1,6 +1,6 @@
 (() => {
   const $ = (sel) => document.querySelector(sel);
-  const state = { env: "private", provider: "virtualbox", config: null, rules: [], editingId: null, poll: null };
+  const state = { env: "private", provider: "virtualbox", runtime: "docker", config: null, rules: [], editingId: null, poll: null, fwPoll: null };
 
   // ---------- helpers ----------
   async function api(path, options = {}) {
@@ -66,6 +66,23 @@
     );
     const current = options.find((o) => o.id === state.provider);
     $("#provider-note").textContent = current.note;
+    $("#provider-warning").textContent = current.warning || "";
+    $("#provider-warning").hidden = !current.warning;
+
+    $("#runtime-block").hidden = state.env !== "private";
+    $("#runtimes").replaceChildren(
+      ...state.config.runtimes.map((o) =>
+        el("button", {
+          class: "seg", role: "radio", type: "button",
+          "aria-checked": String(o.id === state.runtime),
+          text: o.label,
+          onclick: () => { state.runtime = o.id; renderEnv(); },
+        })
+      )
+    );
+    const server = current.id !== "lambda";
+    $("#apply-rules").disabled = !server;
+    $("#apply-rules").textContent = server ? `Apply to ${current.label}` : "Lambda has no firewall";
     const envName = state.env === "private" ? "private cloud" : "public cloud";
     $("#deploy-summary").textContent = `Your application will be built, tested and deployed to the ${envName} using ${current.label}.`;
   }
@@ -74,7 +91,7 @@
     const btn = $("#deploy-btn");
     btn.disabled = true;
     try {
-      await api("/api/deploy", { method: "POST", body: { target: state.env, provider: state.provider } });
+      await api("/api/deploy", { method: "POST", body: { target: state.env, provider: state.provider, runtime: state.runtime } });
       await loadDeployments();
       startPolling();
       toast("Deployment started");
@@ -86,6 +103,16 @@
   }
 
   // ---------- pipeline ----------
+  const STATUS_LABEL = { queued: "Queued", running: "In progress", success: "Deployed", failed: "Failed" };
+  const isActive = (d) => d.status === "running" || d.status === "queued";
+
+  function describe(d) {
+    const parts = [d.label, d.target === "private" ? "private cloud" : "public cloud"];
+    if (d.runtime === "k3s") parts.push("K3s");
+    if (d.simulated) parts.push("simulated");
+    return parts.join(" · ");
+  }
+
   function renderDeployments(list) {
     const stepper = $("#stepper");
     const status = $("#pipe-status");
@@ -95,21 +122,30 @@
       stepper.replaceChildren(...state.config.stages.map((s) => el("li", { class: "step", text: s })));
       $("#pipe-sub").textContent = "No deployments yet.";
       status.hidden = true;
+      $("#pipe-message").hidden = $("#pipe-links").hidden = true;
       $("#history-wrap").hidden = true;
       return;
     }
     stepper.replaceChildren(...latest.stages.map((s) => el("li", { class: `step ${s.state}`, text: s.label })));
-    $("#pipe-sub").textContent = `${latest.label} · ${latest.target === "private" ? "private cloud" : "public cloud"}`;
+    $("#pipe-sub").textContent = describe(latest);
+    $("#pipe-message").textContent = latest.message;
+    $("#pipe-message").hidden = !latest.message;
+    const links = [
+      latest.url && latest.status === "success" && el("a", { href: latest.url, target: "_blank", rel: "noopener", text: "Open application" }),
+      latest.log && el("a", { href: latest.log, target: "_blank", rel: "noopener", text: "View Jenkins log" }),
+    ].filter(Boolean);
+    $("#pipe-links").replaceChildren(...links);
+    $("#pipe-links").hidden = !links.length;
     status.hidden = false;
     status.className = `status ${latest.status}`;
-    status.textContent = latest.status === "running" ? "In progress" : "Deployed";
+    status.textContent = STATUS_LABEL[latest.status];
 
     $("#history-wrap").hidden = list.length < 2;
     $("#history").replaceChildren(
       ...list.slice(1, 6).map((d) =>
         el("li", {},
           el("span", { class: `dot ${d.status}` }),
-          el("span", { text: `${d.label} · ${d.target}` }),
+          el("span", { text: `${describe(d)} · ${STATUS_LABEL[d.status].toLowerCase()}` }),
           el("span", { class: "when", text: ago(d.started) })
         )
       )
@@ -123,11 +159,15 @@
   }
 
   function startPolling() {
-    clearInterval(state.poll);
-    state.poll = setInterval(async () => {
+    clearTimeout(state.poll);
+    // Wait for each answer before asking again; Jenkins can be slow.
+    const tick = async () => {
       const list = await loadDeployments().catch(() => null);
-      if (!list || !list.some((d) => d.status === "running")) clearInterval(state.poll);
-    }, 600);
+      if (!list || list.some(isActive)) {
+        state.poll = setTimeout(tick, state.config.simulated ? 600 : 2500);
+      }
+    };
+    state.poll = setTimeout(tick, 600);
   }
 
   // ---------- firewall ----------
@@ -161,6 +201,27 @@
 
   async function loadRules() {
     renderRules(await api("/api/rules"));
+  }
+
+  function renderFirewall(last) {
+    if (!last) return;
+    const text = { queued: "Waiting for Jenkins", running: "Applying", success: "Applied", failed: "Failed to apply" }[last.status];
+    $("#fw-status").textContent = `${text} on ${last.label}, ${ago(last.started)}.${last.message ? " " + last.message : ""}`;
+    $("#fw-status").classList.toggle("bad", last.status === "failed");
+  }
+
+  async function watchFirewall() {
+    clearTimeout(state.fwPoll);
+    const res = await api("/api/firewall/status").catch(() => null);
+    if (res) renderFirewall(res.last);
+    if (!res || (res.last && isActive(res.last))) state.fwPoll = setTimeout(watchFirewall, 2500);
+  }
+
+  async function applyRules() {
+    try {
+      renderFirewall(await api("/api/firewall/apply", { method: "POST", body: { provider: state.provider } }));
+      watchFirewall();
+    } catch (e) { toast(e.message); }
   }
 
   async function removeRule(rule) {
@@ -210,7 +271,7 @@
   $("#use-my-ip").addEventListener("click", async () => {
     try {
       const { ip } = await api("/api/myip");
-      form.elements.source.value = `${ip}/32`;
+      form.elements.source.value = ip + (ip.includes(":") ? "/128" : "/32");
     } catch (e) { toast(e.message); }
   });
 
@@ -219,10 +280,14 @@
     b.addEventListener("click", () => { state.env = b.dataset.env; renderEnv(); })
   );
   $("#deploy-btn").addEventListener("click", deploy);
+  $("#apply-rules").addEventListener("click", applyRules);
 
   (async function init() {
     state.config = await api("/api/config");
+    $("#mode-chip").textContent = state.config.simulated ? "Simulated · Jenkins not connected" : "Connected to Jenkins";
+    $("#mode-chip").hidden = false;
     renderEnv();
-    await Promise.all([loadRules(), loadDeployments().then((l) => l.some((d) => d.status === "running") && startPolling())]);
+    watchFirewall();
+    await Promise.all([loadRules(), loadDeployments().then((l) => l.some(isActive) && startPolling())]);
   })().catch(() => toast("Could not reach the server."));
 })();

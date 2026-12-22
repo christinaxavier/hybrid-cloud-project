@@ -1,22 +1,28 @@
-"""Cirrus - hybrid cloud console (Phase 1: interface + simulated deployments).
+"""Cirrus - hybrid cloud console.
 
-Later phases replace the simulated parts:
-  * /api/deploy        -> triggers the Jenkins pipeline (Phase 5)
-  * firewall rules     -> applied with UFW / AWS Security Groups (Phase 4)
+Deployments and firewall changes are carried out by Jenkins (see Jenkinsfile).
+When JENKINS_URL is not set, deployments are simulated and labelled as such.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
+import os
+import sys
 import threading
 import time
 import uuid
 from pathlib import Path
 
+import requests
+from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 
+from cirrus import jenkins_client as jenkins
+from cirrus.rules import clean_rule, ufw_commands
+
 BASE = Path(__file__).parent
-DATA_FILE = BASE / "data.json"
+DATA_FILE = Path(os.environ.get("CIRRUS_DATA_FILE", BASE / "data.json"))
+load_dotenv(BASE / ".env")
 LOCK = threading.Lock()
 
 app = Flask(__name__)
@@ -31,15 +37,19 @@ PROVIDERS = {
         {"id": "lambda", "label": "AWS Lambda", "note": "Serverless function"},
     ],
 }
-STAGES = ["Selection received", "Build", "Tests", "Docker image", "Deploy", "Status check"]
-STEP_SECONDS = 1.1  # simulated time per stage (Phase 1 only)
+RUNTIMES = [
+    {"id": "docker", "label": "Docker"},
+    {"id": "k3s", "label": "K3s (Kubernetes)"},
+]
+STAGES = jenkins.STAGES
+STEP_SECONDS = 1.1  # simulated time per stage
 
 DEFAULT_RULES = [
     {"id": "r-http", "name": "Web traffic", "port": 80, "protocol": "tcp",
      "source": "0.0.0.0/0", "action": "allow", "scope": "both"},
     {"id": "r-https", "name": "Secure web traffic", "port": 443, "protocol": "tcp",
      "source": "0.0.0.0/0", "action": "allow", "scope": "both"},
-    # Replace with your own public IP (x.x.x.x/32) in Phase 4.
+    # The pipeline always keeps SSH open for its own address as well.
     {"id": "r-ssh", "name": "Admin access", "port": 22, "protocol": "tcp",
      "source": "192.168.0.0/16", "action": "allow", "scope": "both"},
 ]
@@ -61,58 +71,60 @@ def save(data: dict) -> None:
     tmp.replace(DATA_FILE)
 
 
-# ---------- validation ----------
-def clean_rule(payload: dict) -> tuple[dict | None, str | None]:
-    name = str(payload.get("name", "")).strip()
-    if not name or len(name) > 40:
-        return None, "Give the rule a name (up to 40 characters)."
-    try:
-        port = int(payload.get("port"))
-    except (TypeError, ValueError):
-        return None, "Port must be a number."
-    if not 1 <= port <= 65535:
-        return None, "Port must be between 1 and 65535."
-    protocol = str(payload.get("protocol", "tcp")).lower()
-    if protocol not in ("tcp", "udp"):
-        return None, "Protocol must be TCP or UDP."
-    try:
-        source = str(ipaddress.ip_network(str(payload.get("source", "")).strip(), strict=False))
-    except ValueError:
-        return None, "Source must be an IP or CIDR range, e.g. 203.0.113.7/32."
-    action = str(payload.get("action", "allow")).lower()
-    if action not in ("allow", "deny"):
-        return None, "Action must be allow or deny."
-    scope = str(payload.get("scope", "both")).lower()
-    if scope not in ("private", "public", "both"):
-        return None, "Scope must be private, public or both."
-    return {"name": name, "port": port, "protocol": protocol,
-            "source": source, "action": action, "scope": scope}, None
+# ---------- deployments ----------
+def hyperv_available() -> bool:
+    """Hyper-V's management service only exists where the feature is installed."""
+    if sys.platform != "win32":
+        return False
+    return (Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "vmms.exe").exists()
 
 
-def ufw_commands(rules: list[dict]) -> list[str]:
-    out = []
-    for r in rules:
-        if r["scope"] == "public":
-            continue
-        if r["source"] in ("0.0.0.0/0", "::/0"):
-            out.append(f"sudo ufw {r['action']} {r['port']}/{r['protocol']}")
-        else:
-            out.append(f"sudo ufw {r['action']} from {r['source']} to any port {r['port']} proto {r['protocol']}")
-    return out
-
-
-# ---------- deployments (simulated) ----------
-def render_deployment(d: dict) -> dict:
+def simulate(d: dict) -> dict:
     elapsed = time.time() - d["started"]
     done = min(len(STAGES), int(elapsed // STEP_SECONDS))
     stages = []
     for i, label in enumerate(STAGES):
         state = "done" if i < done else ("active" if i == done else "pending")
         stages.append({"label": label, "state": state})
-    status = "success" if done >= len(STAGES) else "running"
+    return {"status": "success" if done >= len(STAGES) else "running",
+            "stages": stages, "message": "", "url": None, "log": None}
+
+
+def view(d: dict) -> dict:
+    """A stored deployment plus its current progress. Final results from
+    Jenkins are kept in the record, so they survive Jenkins being offline."""
+    if not d.get("jenkins"):
+        progress = simulate(d)
+    elif d.get("result"):
+        progress = d["result"]
+    else:
+        try:
+            progress = jenkins.progress(d["jenkins"])
+        except jenkins.JenkinsError as exc:
+            progress = {"status": "running", "message": str(exc), "url": None, "log": None,
+                        "stages": [{"label": s, "state": "pending"} for s in STAGES]}
+        if progress["status"] in ("success", "failed"):
+            d["result"] = progress
     return {"id": d["id"], "target": d["target"], "provider": d["provider"],
-            "label": d["label"], "started": d["started"], "status": status,
-            "stages": stages, "simulated": True}
+            "runtime": d.get("runtime", "docker"), "label": d["label"], "started": d["started"],
+            "simulated": not d.get("jenkins"), **progress}
+
+
+def remember(records: list[dict]) -> None:
+    """Save results found by view() without holding the lock during network calls."""
+    found = {d["id"]: d for d in records if d.get("jenkins")}
+    with LOCK:
+        data = load()
+        changed = False
+        for stored in [*data["deployments"], data.get("firewall") or {}]:
+            fresh = found.get(stored.get("id"))
+            if fresh and fresh != stored:
+                stored["jenkins"] = fresh["jenkins"]
+                if fresh.get("result"):
+                    stored["result"] = fresh["result"]
+                changed = True
+        if changed:
+            save(data)
 
 
 # ---------- routes ----------
@@ -123,7 +135,12 @@ def index():
 
 @app.get("/api/config")
 def config():
-    return jsonify({"providers": PROVIDERS, "stages": STAGES})
+    providers = {env: [dict(p) for p in items] for env, items in PROVIDERS.items()}
+    if not hyperv_available():
+        providers["private"][1]["warning"] = (
+            "Hyper-V is not available on this computer. It needs Windows Pro, Enterprise or Education.")
+    return jsonify({"providers": providers, "runtimes": RUNTIMES, "stages": STAGES,
+                    "simulated": not jenkins.configured()})
 
 
 @app.get("/api/rules")
@@ -176,31 +193,86 @@ def delete_rule(rule_id):
 
 @app.get("/api/myip")
 def my_ip():
-    return jsonify({"ip": request.remote_addr})
+    """This computer's public address, as AWS sees it."""
+    try:
+        res = requests.get("https://checkip.amazonaws.com", timeout=5)
+        res.raise_for_status()
+    except requests.RequestException:
+        return jsonify({"error": "Could not look up your public IP address."}), 502
+    return jsonify({"ip": res.text.strip()})
 
 
 @app.post("/api/deploy")
 def deploy():
     body = request.get_json(silent=True) or {}
     target, provider = body.get("target"), body.get("provider")
-    options = {p["id"]: p["label"] for p in PROVIDERS.get(target, [])}
+    options = {p["id"]: p["label"] for p in PROVIDERS.get(str(target), [])}
     if provider not in options:
         return jsonify({"error": "Choose a valid environment and provider."}), 400
+    runtime = body.get("runtime", "docker") if target == "private" else "docker"
+    if runtime not in [r["id"] for r in RUNTIMES]:
+        return jsonify({"error": "Choose a valid runtime."}), 400
     record = {"id": uuid.uuid4().hex[:8], "target": target, "provider": provider,
-              "label": options[provider], "started": time.time()}
+              "runtime": runtime, "label": options[provider], "started": time.time()}
+    if jenkins.configured():
+        with LOCK:
+            rules = load()["rules"]
+        try:
+            record["jenkins"] = jenkins.start("cirrus-deploy", {
+                "PROVIDER": provider, "RUNTIME": runtime,
+                "DEPLOY_ID": record["id"], "RULES_JSON": json.dumps(rules)})
+        except jenkins.JenkinsError as exc:
+            return jsonify({"error": str(exc)}), 502
     with LOCK:
         data = load()
         data["deployments"] = ([record] + data["deployments"])[:15]
         save(data)
-    return jsonify(render_deployment(record)), 202
+    return jsonify(view(record)), 202
 
 
 @app.get("/api/deployments")
 def deployments():
     with LOCK:
         items = load()["deployments"]
-    return jsonify({"deployments": [render_deployment(d) for d in items]})
+    views = [view(d) for d in items]
+    remember(items)
+    return jsonify({"deployments": views})
+
+
+@app.post("/api/firewall/apply")
+def apply_firewall():
+    provider = (request.get_json(silent=True) or {}).get("provider")
+    labels = {"virtualbox": "VirtualBox", "hyperv": "Hyper-V", "ec2": "AWS EC2"}
+    if provider not in labels:
+        return jsonify({"error": "Firewall rules apply to a server. Choose VirtualBox, Hyper-V or EC2."}), 400
+    if not jenkins.configured():
+        return jsonify({"error": "Connect Jenkins to apply rules. They are saved here until then."}), 409
+    with LOCK:
+        rules = load()["rules"]
+    record = {"id": uuid.uuid4().hex[:8], "target": "firewall", "provider": provider,
+              "label": labels[provider], "started": time.time()}
+    try:
+        record["jenkins"] = jenkins.start("cirrus-firewall", {
+            "PROVIDER": provider, "DEPLOY_ID": record["id"], "RULES_JSON": json.dumps(rules)})
+    except jenkins.JenkinsError as exc:
+        return jsonify({"error": str(exc)}), 502
+    with LOCK:
+        data = load()
+        data["firewall"] = record
+        save(data)
+    return jsonify(view(record)), 202
+
+
+@app.get("/api/firewall/status")
+def firewall_status():
+    with LOCK:
+        record = load().get("firewall")
+    if not record:
+        return jsonify({"last": None})
+    current = view(record)
+    remember([record])
+    return jsonify({"last": current})
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(debug=os.environ.get("CIRRUS_DEBUG") == "1", port=5000)
