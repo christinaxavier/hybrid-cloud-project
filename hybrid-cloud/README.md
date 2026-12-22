@@ -70,7 +70,7 @@ and Jenkins started from an administrator terminal.
 
        ssh-keygen -t ed25519 -f $HOME\.ssh\cirrus-ec2
 
-3. In the AWS console choose the region **US East (N. Virginia)**, open
+3. In the AWS console choose the region **Asia Pacific (Mumbai)**, open
    **CloudFormation**, and create a stack from `infra/aws/cirrus-stack.yaml`:
    - `PublicKey`: the contents of `cirrus-ec2.pub`
    - `AdminCidr`: your public IP followed by `/32`
@@ -106,9 +106,9 @@ remove everything it created. Never put keys in this repository; it is public.
 |---|---|---|---|
 | 1 | Private, VirtualBox | Deploy, then **Open application** | Passed, with Docker and K3s |
 | 2 | Private, Hyper-V | Deploy on Windows Pro or higher | Not tested: this PC has Windows Home |
-| 3 | Public, EC2 | Deploy, then **Open application** | Needs an AWS account |
-| 4 | Public, Lambda | Deploy, then open the Jenkins log | Needs an AWS account |
-| 5 | Change the firewall | Delete the port 80 rule, apply, reload the app | Passed on the VM |
+| 3 | Public, EC2 | Deploy, then **Open application** | Passed with the pipeline commands |
+| 4 | Public, Lambda | Deploy, then open the Jenkins log | Passed with the pipeline commands |
+| 5 | Change the firewall | Delete the port 80 rule, apply, reload the app | Passed on the VM and EC2 |
 | 6 | Jenkins pipeline | Open the log link during a deployment | Passed |
 | 7 | Success and failure messages | Deploy to VirtualBox, then Hyper-V on Windows Home | Passed |
 

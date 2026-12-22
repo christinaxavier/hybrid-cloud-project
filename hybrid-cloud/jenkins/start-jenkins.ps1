@@ -6,7 +6,7 @@ Keep the window open; press Ctrl+C to stop Jenkins.
 param(
     [string]$JenkinsHome = "$HOME\.cirrus\jenkins",
     [int]$Port = 8080,
-    [string]$Region = "us-east-1",
+    [string]$Region = "ap-south-1",
     [string[]]$ExtraJavaArgs = @()
 )
 $ErrorActionPreference = "Stop"

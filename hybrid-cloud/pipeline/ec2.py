@@ -12,7 +12,7 @@ from .remote import ROOT, Host, PipelineError, log
 
 
 def region() -> str:
-    return os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
+    return os.environ.get("AWS_DEFAULT_REGION") or "ap-south-1"
 
 
 def client(service: str):
@@ -47,11 +47,10 @@ def connect() -> Host:
     if not Path(key).is_file():
         raise PipelineError("The EC2 SSH key is missing. Add the 'cirrus-ec2-ssh' credential in Jenkins.")
     address = find_server()["PublicIpAddress"]
-    known = Path.home() / ".cirrus" / "known_hosts"
-    known.parent.mkdir(exist_ok=True)
+    (Path.home() / ".cirrus").mkdir(exist_ok=True)
     return Host(["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
                  "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new",
-                 "-o", f'UserKnownHostsFile="{known.as_posix()}"', f"ubuntu@{address}"], address)
+                 "-o", "UserKnownHostsFile=~/.cirrus/known_hosts", f"ubuntu@{address}"], address)
 
 
 def prepare(host: Host) -> None:
