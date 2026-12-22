@@ -55,7 +55,7 @@ and Jenkins started from an administrator terminal.
 
        powershell -ExecutionPolicy Bypass -File jenkins\start-jenkins.ps1
 
-2. Open http://127.0.0.1:8080. The page shows where to find the unlock password.
+2. Open http://127.0.0.1:8090. The page shows where to find the unlock password.
    Choose **Install suggested plugins**, then create your own admin user.
 3. The jobs `cirrus-deploy` and `cirrus-firewall` are already there. They read
    the `main` branch on GitHub, so push changes before deploying them.

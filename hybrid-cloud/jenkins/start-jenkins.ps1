@@ -1,11 +1,11 @@
 <#
-Starts Jenkins for Cirrus on this computer only (http://127.0.0.1:8080).
+Starts Jenkins for Cirrus on this computer only (http://127.0.0.1:8090).
 The first run downloads Java 21, Jenkins and its plugins into %USERPROFILE%\.cirrus.
 Keep the window open; press Ctrl+C to stop Jenkins.
 #>
 param(
     [string]$JenkinsHome = "$HOME\.cirrus\jenkins",
-    [int]$Port = 8080,
+    [int]$Port = 8090,
     [string]$Region = "ap-south-1",
     [string[]]$ExtraJavaArgs = @()
 )
