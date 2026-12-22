@@ -12,7 +12,7 @@ import os
 import re
 import sys
 
-from . import ec2, firewall, private, serverless
+from . import ec2, firewall, k3s, private, serverless
 from .remote import PipelineError, build_image, check_http, log, run_docker
 
 TARGETS = {"virtualbox": "private", "hyperv": "private", "ec2": "public", "lambda": "public"}
@@ -28,8 +28,10 @@ class Settings:
         self.tag = env.get("DEPLOY_ID", "")
         if self.provider not in TARGETS:
             raise PipelineError(f"Unknown provider '{self.provider}'.")
-        if self.runtime != "docker":
+        if self.runtime not in ("docker", "k3s"):
             raise PipelineError(f"Unknown runtime '{self.runtime}'.")
+        if self.runtime == "k3s" and TARGETS[self.provider] != "private":
+            raise PipelineError("K3s is only available on the private cloud.")
         if not re.fullmatch(r"[a-z0-9]{1,32}", self.tag):
             raise PipelineError("The deployment ID is missing or malformed.")
         self.rules = firewall.parse_rules(env.get("RULES_JSON") or "[]")
@@ -64,7 +66,12 @@ def deploy() -> None:
         serverless.deploy()
         return
     host = s.host()
-    run_docker(host, s.tag, s.provider)
+    if s.runtime == "k3s":
+        k3s.deploy(host, s.tag, s.provider)
+    else:
+        if s.private:
+            k3s.stop(host)
+        run_docker(host, s.tag, s.provider)
     if s.private:
         firewall.apply_ufw(host, s.rules)
 

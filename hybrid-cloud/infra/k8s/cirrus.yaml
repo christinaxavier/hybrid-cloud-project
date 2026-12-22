@@ -1,0 +1,28 @@
+# Runs the application on the single-node K3s cluster inside the private VM.
+# __TAG__ and __PROVIDER__ are filled in by the pipeline.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cirrus-app
+spec:
+  replicas: 1
+  strategy: {type: Recreate}   # the host port can only be used by one pod
+  selector:
+    matchLabels: {app: cirrus-app}
+  template:
+    metadata:
+      labels: {app: cirrus-app}
+    spec:
+      hostNetwork: true        # keeps traffic behind UFW
+      containers:
+        - name: app
+          image: docker.io/library/cirrus-sample:__TAG__
+          imagePullPolicy: Never
+          env:
+            - {name: CIRRUS_PROVIDER, value: "__PROVIDER__"}
+            - {name: CIRRUS_RUNTIME, value: "k3s"}
+            - {name: CIRRUS_DEPLOY_ID, value: "__TAG__"}
+          ports:
+            - {containerPort: 80}
+          readinessProbe:
+            httpGet: {path: /health, port: 80}
