@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Cirrus public cloud - one EC2 server and a least-privilege Jenkins user. Delete the stack to remove everything.
+
+Parameters:
+  PublicKey:
+    Type: String
+    Description: Contents of your cirrus-ec2.pub file. The private key stays on your computer.
+    AllowedPattern: "ssh-(ed25519|rsa) .+"
+  AdminCidr:
+    Type: String
+    Description: Your public IP followed by /32. SSH is allowed only from here.
+    AllowedPattern: "[0-9.]+/32"
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  UbuntuImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+
+Resources:
+  Key:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: !Sub "${AWS::StackName}-key"
+      PublicKeyMaterial: !Ref PublicKey
+
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Cirrus firewall rules (managed from the dashboard)
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminCidr, Description: cirrus-admin}
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuImage
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SecurityGroupIds: [!GetAtt Firewall.GroupId]
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 12, VolumeType: gp3, Encrypted: true}
+      Tags:
+        - {Key: Name, Value: cirrus-server}
+        - {Key: Project, Value: cirrus}
+
+  JenkinsUser:
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: cirrus-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ec2:DescribeInstances, ec2:DescribeSecurityGroups]
+                Resource: "*"
+              - Effect: Allow
+                Action: [ec2:AuthorizeSecurityGroupIngress, ec2:RevokeSecurityGroupIngress]
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${Firewall.GroupId}"
+
+Outputs:
+  ServerIp:
+    Value: !GetAtt Server.PublicIp
+  JenkinsUserName:
+    Description: Create an access key for this user and store it in Jenkins.
+    Value: !Ref JenkinsUser
