@@ -12,10 +12,10 @@ import os
 import re
 import sys
 
-from . import ec2, firewall, private
+from . import ec2, firewall, private, serverless
 from .remote import PipelineError, build_image, check_http, log, run_docker
 
-TARGETS = {"virtualbox": "private", "hyperv": "private", "ec2": "public"}
+TARGETS = {"virtualbox": "private", "hyperv": "private", "ec2": "public", "lambda": "public"}
 
 
 class Settings:
@@ -60,6 +60,9 @@ def image() -> None:
 
 def deploy() -> None:
     s = Settings()
+    if s.provider == "lambda":
+        serverless.deploy()
+        return
     host = s.host()
     run_docker(host, s.tag, s.provider)
     if s.private:
@@ -68,7 +71,9 @@ def deploy() -> None:
 
 def verify() -> None:
     s = Settings()
-    if s.provider != "lambda":
+    if s.provider == "lambda":
+        serverless.verify(s.tag)
+    else:
         log(f"CIRRUS_URL: {check_http(s.host().address, s.tag)}")
 
 

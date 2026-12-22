@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Cirrus public cloud - one EC2 server and a least-privilege Jenkins user. Delete the stack to remove everything.
+Description: Cirrus public cloud - one EC2 server, one Lambda function and a least-privilege Jenkins user. Delete the stack to remove everything.
 
 Parameters:
   PublicKey:
@@ -46,6 +46,31 @@ Resources:
         - {Key: Name, Value: cirrus-server}
         - {Key: Project, Value: cirrus}
 
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+
+  Function:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: cirrus-function
+      Runtime: python3.13
+      Handler: lambda_function.handler
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Code:
+        # Placeholder. The pipeline uploads the real code.
+        ZipFile: |
+          def handler(event, context):
+              return {"statusCode": 503, "body": "{}"}
+
   JenkinsUser:
     Type: AWS::IAM::User
     Properties:
@@ -60,6 +85,9 @@ Resources:
               - Effect: Allow
                 Action: [ec2:AuthorizeSecurityGroupIngress, ec2:RevokeSecurityGroupIngress]
                 Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${Firewall.GroupId}"
+              - Effect: Allow
+                Action: [lambda:UpdateFunctionCode, lambda:GetFunction, lambda:GetFunctionConfiguration, lambda:InvokeFunction]
+                Resource: !GetAtt Function.Arn
 
 Outputs:
   ServerIp:
